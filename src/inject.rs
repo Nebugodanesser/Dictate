@@ -13,10 +13,12 @@
 //! kept as the X11 and fallback path.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use gtk::gdk;
 use gtk::prelude::*;
@@ -41,6 +43,21 @@ pub fn paste_text(
     } else {
         paste_text_gtk(display, text, shortcut, done);
     }
+}
+
+/// Start the ydotool background service when the installed ydotool needs one.
+///
+/// ydotool 0.1.x writes to `/dev/uinput` itself. ydotool 1.x, shipped by
+/// Ubuntu 26.04 and newer Debian, talks to `ydotoold` instead. The package
+/// enables the `ydotool.service` user unit but does not start it in the
+/// session that is already running, so the first paste after installation
+/// would fail until the next login. Prepare it in the background at startup.
+pub fn prepare() {
+    std::thread::spawn(|| {
+        if !named_keys() {
+            let _ = ensure_ydotool_daemon();
+        }
+    });
 }
 
 fn paste_text_wayland(text: String, shortcut: PasteShortcut, done: Rc<dyn Fn(Result<(), String>)>) {
@@ -185,6 +202,9 @@ fn paste(shortcut: PasteShortcut) -> Result<(), String> {
     // accepts Linux keycodes only. Detect the command-line dialect instead of
     // guessing from the distribution version.
     let named = named_keys();
+    if !named {
+        ensure_ydotool_daemon()?;
+    }
     let keys: &[&str] = match (named, shortcut) {
         (true, PasteShortcut::CtrlV) => &["ctrl+v"],
         (true, PasteShortcut::CtrlShiftV) => &["ctrl+shift+v"],
@@ -192,13 +212,13 @@ fn paste(shortcut: PasteShortcut) -> Result<(), String> {
         (false, PasteShortcut::CtrlShiftV) => &["29:1", "42:1", "47:1", "47:0", "42:0", "29:0"],
     };
 
-    let status = Command::new("ydotool")
+    let output = Command::new("ydotool")
         .arg("key")
         .args(keys)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+        .stderr(Stdio::piped())
+        .output()
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 "ydotool is not installed".to_string()
@@ -207,10 +227,107 @@ fn paste(shortcut: PasteShortcut) -> Result<(), String> {
             }
         })?;
 
-    if status.success() {
+    if output.status.success() {
         Ok(())
     } else {
-        Err("ydotool could not send the paste shortcut (check access to /dev/uinput)".to_string())
+        let detail = String::from_utf8_lossy(&output.stderr);
+        let detail = detail.trim();
+        if detail.is_empty() {
+            Err(
+                "ydotool could not send the paste shortcut (check access to /dev/uinput)"
+                    .to_string(),
+            )
+        } else {
+            Err(format!("ydotool: {detail}"))
+        }
+    }
+}
+
+/// Path where ydotool 1.x looks for its daemon.
+fn ydotool_socket() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("YDOTOOL_SOCKET") {
+        if !path.is_empty() {
+            return Some(PathBuf::from(path));
+        }
+    }
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| PathBuf::from(dir).join(".ydotool_socket"))
+}
+
+fn wait_for_socket(timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if ydotool_socket().is_some_and(|path| path.exists()) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// Start `ydotoold` for ydotool 1.x, which otherwise cannot synthesize keys.
+fn ensure_ydotool_daemon() -> Result<(), String> {
+    if wait_for_socket(Duration::ZERO) {
+        return Ok(());
+    }
+
+    let mut details = Vec::new();
+
+    // The user unit is called `ydotool.service`; it runs the `ydotoold`
+    // binary. Reload first because the user manager may have started before
+    // the ydotool package was installed.
+    let _ = Command::new("systemctl")
+        .args(["--user", "daemon-reload"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+
+    match Command::new("systemctl")
+        .args(["--user", "start", "ydotool.service"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+    {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => {
+            let text = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            if !text.is_empty() {
+                details.push(text);
+            }
+        }
+        Err(error) => details.push(format!("systemctl: {error}")),
+    }
+
+    if wait_for_socket(Duration::from_millis(2000)) {
+        return Ok(());
+    }
+
+    // Distributions that ship ydotool 1.x without a systemd user unit still
+    // provide `ydotoold`; keep it alive in the background as a fallback.
+    match Command::new("ydotoold")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(_) => {
+            if wait_for_socket(Duration::from_millis(1500)) {
+                return Ok(());
+            }
+            details.push("ydotoold did not create its socket".to_string());
+        }
+        Err(error) => details.push(format!("ydotoold: {error}")),
+    }
+
+    if details.is_empty() {
+        Err("ydotoold is not running".to_string())
+    } else {
+        Err(format!("ydotoold is not running ({})", details.join("; ")))
     }
 }
 

@@ -122,6 +122,7 @@ pub fn run(i18n: I18n, settings: Settings, initial_show: bool) -> glib::ExitCode
         })
     };
     daemon.refresh_tray();
+    inject::prepare();
 
     {
         let daemon = Rc::clone(&daemon);

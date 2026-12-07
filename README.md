@@ -43,14 +43,14 @@ Turn speech into text on your own machine. Powered by the open GigaAM v4 model �
 - Debian 13 (trixie), Ubuntu 24.04 LTS, or Ubuntu 26.04 LTS. These distributions provide glibc 2.39 or newer for the prebuilt ONNX Runtime, and GTK 4.10 / libadwaita 1.4 or newer for the settings window.
 - PipeWire or PulseAudio and a working microphone. Package installation pulls in `pulseaudio-utils` for `parec` and `wl-clipboard` for setting the clipboard from a background Wayland process.
 - About 250 MB of disk space for the model and roughly 1.5 GB of RAM while recognizing.
-- `ydotool` for automatic insertion. It is installed automatically with the package. Debian 13 distributes it through `trixie-backports`; enable that suite before installing Dictate. Without `ydotool` the text still goes to the clipboard and a notification asks you to press the paste shortcut yourself.
+- `ydotool` for automatic insertion. It is installed automatically with the package, and Dictate starts its background service when needed. Debian 13 distributes `ydotool` through `trixie-backports`; enable that suite before installing Dictate. Without `ydotool` the text still goes to the clipboard and a notification asks you to press the paste shortcut yourself.
 
 ## Install
 
 Download the `.deb` from [Releases](https://github.com/Nebugodanesser/Dictate/releases) and install it:
 
 ```bash
-sudo apt install ./dictate_1.0.0-1_amd64.deb
+sudo apt install ./dictate_1.0.1-1_amd64.deb
 ```
 
 The package installs the `dictate` binary, the desktop entry, the icon, the English and Russian translations, and an autostart entry so the tray is available right after login. It also installs the runtime tools: `pulseaudio-utils` for recording, `wl-clipboard` for clipboard access on Wayland, and `ydotool` for automatic insertion. The model is **not** bundled — it is downloaded on first use, so the package stays small.
@@ -59,7 +59,7 @@ Debian 13 ships `ydotool` only in `trixie-backports`. If the install reports tha
 
 ```bash
 sudo apt install -t trixie-backports ydotool
-sudo apt install ./dictate_1.0.0-1_amd64.deb
+sudo apt install ./dictate_1.0.1-1_amd64.deb
 ```
 
 Only one Dictate process runs at a time. Launching Dictate again, or running `dictate --settings`, talks to the existing tray process and opens its settings window.
@@ -153,13 +153,15 @@ GNOME Wayland does not allow one application to synthesize key presses in anothe
 
 On Wayland the clipboard itself is set with `wl-copy`, because a GTK application without keyboard focus is not allowed to change the selection. `wl-clipboard` is therefore a package dependency. The same mechanism restores the previous clipboard text after a successful paste.
 
-`ydotool` works below the display server through `/dev/uinput`, so the application sees a real keyboard. The package installs a udev rule that grants the active local user access to `/dev/uinput`; the post-install script reloads the rules. Ubuntu 24.04 ships ydotool 0.1.x, which talks to `/dev/uinput` directly. The 1.x releases — on Ubuntu 26.04 and in Debian 13 backports — use the `ydotoold` daemon:
+`ydotool` works below the display server through `/dev/uinput`, so the application sees a real keyboard. The package installs a udev rule that grants the active local user access to `/dev/uinput`; the post-install script reloads the rules. Ubuntu 24.04 ships ydotool 0.1.x, which talks to `/dev/uinput` directly. The 1.x releases — on Ubuntu 26.04 and in Debian 13 backports — talk to the `ydotoold` daemon through a user service called `ydotool.service`:
 
 ```bash
-systemctl --user enable --now ydotoold
+systemctl --user enable --now ydotool
 ```
 
-If `ydotool` is missing or the device is not accessible, the text stays on the clipboard and Dictate shows a notification asking you to press the paste shortcut yourself. Terminals usually need **Ctrl+Shift+V**; select it under **Dictation → Paste shortcut**.
+Dictate starts this service automatically when the daemon is not running, including right after installation in an already running session. The command above is only needed if you want the service running even before Dictate starts.
+
+If the service cannot start, check the user journal with `journalctl --user -u ydotool`; the daemon needs access to `/dev/uinput`. If `ydotool` is missing or the device is not accessible, the text stays on the clipboard and Dictate shows a notification asking you to press the paste shortcut yourself. Terminals usually need **Ctrl+Shift+V**; select it under **Dictation → Paste shortcut**.
 
 ### Appearance
 
@@ -250,7 +252,7 @@ cargo install cargo-deb
 make deb
 ```
 
-The package is written to `target/debian/dictate_1.0.0-1_amd64.deb`. It is built on Ubuntu 24.04 and runs on Debian 13, Ubuntu 24.04, and Ubuntu 26.04 because the binary only requires glibc 2.39 or newer, GTK 4.10, and libadwaita 1.4. The model remains a first-run download.
+The package is written to `target/debian/dictate_1.0.1-1_amd64.deb`. It is built on Ubuntu 24.04 and runs on Debian 13, Ubuntu 24.04, and Ubuntu 26.04 because the binary only requires glibc 2.39 or newer, GTK 4.10, and libadwaita 1.4. The model remains a first-run download.
 
 For an offline installation, copy `~/.dictate/models/gigaam-v4/` from a machine that already has the model, or install the same two files into `/usr/share/dictate/models/gigaam-v4/`; Dictate searches that system directory too.
 
