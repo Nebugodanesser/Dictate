@@ -1,0 +1,4 @@
+# Allow the active local user to create a virtual keyboard through /dev/uinput.
+# Dictate uses it only to press the configured paste shortcut after putting the
+# recognized text on the clipboard. Without this rule ydotool needs root.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

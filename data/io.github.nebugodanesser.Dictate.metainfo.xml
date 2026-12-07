@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.nebugodanesser.Dictate</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Dictate</name>
+  <summary>Local Russian dictation</summary>
+  <summary xml:lang="ru">Локальная диктовка на русском</summary>
+  <description>
+    <p>
+      Dictate turns Russian speech into text on your own computer. It runs the
+      GigaAM v4 model locally, so audio never leaves the machine: no account,
+      no cloud, and no network connection after the one-time model download.
+    </p>
+    <p>
+      Dictate lives in the system tray: click the microphone icon, speak, and
+      the recognized text is pasted into the active window. A keyboard
+      shortcut can start and stop recording without touching the mouse. The
+      recognizer adds punctuation and capitalization, and silence is trimmed
+      before the model runs.
+    </p>
+    <p>
+      The command-line interface accepts WAV files or audio from standard
+      input, and can print timings and memory use. The interface is available
+      in English and Russian.
+    </p>
+    <p xml:lang="ru">
+      Dictate превращает русскую речь в текст прямо на вашем компьютере.
+      Модель GigaAM v4 работает локально, поэтому аудио не покидает машину:
+      не нужны аккаунт, облако и подключение к сети после однократной
+      загрузки модели.
+    </p>
+    <p xml:lang="ru">
+      Dictate живёт в системном лотке: нажмите на значок микрофона, говорите,
+      и распознанный текст вставится в активное окно. Запись можно начинать и
+      останавливать с клавиатуры, не касаясь мыши. Распознавание расставляет
+      знаки препинания и заглавные буквы, а тишина отрезается до запуска
+      модели.
+    </p>
+    <p xml:lang="ru">
+      Командный интерфейс принимает WAV-файлы или аудио из стандартного ввода
+      и может показывать тайминги и потребление памяти. Интерфейс доступен на
+      русском и английском языках.
+    </p>
+  </description>
+  <url type="homepage">https://github.com/Nebugodanesser/Dictate</url>
+  <url type="bugtracker">https://github.com/Nebugodanesser/Dictate/issues</url>
+  <launchable type="desktop-id">io.github.nebugodanesser.Dictate.desktop</launchable>
+  <provides>
+    <binary>dictate</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>AudioVideo</category>
+  </categories>
+  <developer id="io.github.nebugodanesser">
+    <name>Dictate contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-07" type="stable">
+      <description>
+        <p>First release: tray-first Russian dictation with microphone capture, voice detection, insertion into the active window, a configurable keyboard shortcut, local recognition on GigaAM v4, first-run model download, English and Russian interface, WAV and stdin input, JSON output, and timing statistics.</p>
+      </description>
+    </release>
+  </releases>
+</component>

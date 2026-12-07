@@ -1,0 +1,17 @@
+[Desktop Entry]
+Name=Dictate
+GenericName=Speech Recognition
+GenericName[ru]=Распознавание речи
+Comment=Local Russian dictation
+Comment[ru]=Локальная диктовка на русском
+Exec=dictate
+TryExec=dictate
+Icon=io.github.nebugodanesser.Dictate
+Terminal=false
+Type=Application
+Categories=Utility;
+Keywords=dictation;speech;recognition;transcription;voice;russian;
+Keywords[ru]=диктовка;речь;распознавание;транскрипция;голос;русский;
+MimeType=audio/wav;audio/x-wav;
+StartupNotify=true
+StartupWMClass=io.github.nebugodanesser.Dictate

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+# The uinput rule grants /dev/uinput to the active local user. Rules installed
+# by dpkg are not reloaded automatically, so do it here and apply the ACL to an
+# already existing device.
+if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules || true
+    udevadm trigger --subsystem-match=misc --sysname-match=uinput || true
+fi
+
+exit 0

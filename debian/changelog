@@ -1,0 +1,15 @@
+dictate (1.0.0-1) unstable; urgency=medium
+
+  * Release 1.0.0: tray-first local dictation with GigaAM v4, automatic
+    text insertion, light and dark themes, and English and Russian
+    interface.
+
+ -- Nebugodanesser <nebugodanesser@users.noreply.github.com>  Mon, 07 Dec 2026 20:30:00 +0300
+
+dictate (0.1.0-1) unstable; urgency=medium
+
+  * Initial release: local Russian speech recognition with GigaAM v4,
+    first-run model download, English and Russian interface, WAV and stdin
+    input, JSON output, and timing statistics.
+
+ -- Nebugodanesser <nebugodanesser@users.noreply.github.com>  Mon, 07 Dec 2026 12:00:00 +0300

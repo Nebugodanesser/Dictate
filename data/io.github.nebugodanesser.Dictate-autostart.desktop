@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Dictate
+Comment=Local Russian dictation
+Comment[ru]=Локальная диктовка на русском
+Exec=dictate --daemon
+Icon=io.github.nebugodanesser.Dictate
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=3
