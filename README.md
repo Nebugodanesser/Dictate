@@ -50,7 +50,7 @@ Turn speech into text on your own machine. Powered by the open GigaAM v4 model â
 Download the `.deb` from [Releases](https://github.com/Nebugodanesser/Dictate/releases) and install it:
 
 ```bash
-sudo apt install ./dictate_1.0.2-1_amd64.deb
+sudo apt install ./dictate_1.0.3-1_amd64.deb
 ```
 
 The package installs the `dictate` binary, the desktop entry, the icon, the English and Russian translations, and an autostart entry so the tray is available right after login. It also installs the runtime tools: `pulseaudio-utils` for recording, `wl-clipboard` for clipboard access on Wayland, and `ydotool` for automatic insertion. The model is **not** bundled â€” it is downloaded on first use, so the package stays small.
@@ -59,7 +59,7 @@ Debian 13 ships `ydotool` only in `trixie-backports`. If the install reports tha
 
 ```bash
 sudo apt install -t trixie-backports ydotool
-sudo apt install ./dictate_1.0.2-1_amd64.deb
+sudo apt install ./dictate_1.0.3-1_amd64.deb
 ```
 
 Only one Dictate process runs at a time. Launching Dictate again, or running `dictate --settings`, talks to the existing tray process and opens its settings window.
@@ -259,7 +259,7 @@ cargo install cargo-deb
 make deb
 ```
 
-The package is written to `target/debian/dictate_1.0.2-1_amd64.deb`. It is built on Ubuntu 24.04 and runs on Debian 13, Ubuntu 24.04, and Ubuntu 26.04 because the binary only requires glibc 2.39 or newer, GTK 4.10, and libadwaita 1.4. The model remains a first-run download.
+The package is written to `target/debian/dictate_1.0.3-1_amd64.deb`. It is built on Ubuntu 24.04 and runs on Debian 13, Ubuntu 24.04, and Ubuntu 26.04 because the binary only requires glibc 2.39 or newer, GTK 4.10, and libadwaita 1.4. The model remains a first-run download.
 
 For an offline installation, copy `~/.dictate/models/gigaam-v4/` from a machine that already has the model, or install the same two files into `/usr/share/dictate/models/gigaam-v4/`; Dictate searches that system directory too.
 

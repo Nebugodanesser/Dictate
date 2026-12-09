@@ -1,5 +1,6 @@
 //! StatusNotifierItem tray icon and menu.
 
+use std::sync::OnceLock;
 use std::sync::mpsc::Sender;
 
 use ksni::blocking::{Handle, TrayMethods};
@@ -11,6 +12,14 @@ use crate::control::Command;
 use crate::i18n::I18n;
 
 const APP_ICON: &str = "io.github.nebugodanesser.Dictate";
+
+/// Frames in one full turn of the "recognizing" spinner.
+const SPINNER_FRAMES: u8 = 12;
+/// Length of the visible arc. The rest of the circle is the gap that makes the
+/// rotation readable at panel-icon size.
+const SPINNER_SWEEP: f64 = std::f64::consts::PI * 1.5;
+/// Opacity of the trailing end of the arc relative to its head.
+const SPINNER_TAPER: f64 = 0.6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayState {
@@ -68,6 +77,7 @@ pub struct Tray {
     pub labels: Labels,
     pub state: TrayState,
     pub elapsed: String,
+    spinner_frame: u8,
     tx: Sender<Command>,
 }
 
@@ -116,7 +126,19 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_name(&self) -> String {
-        self.icon().to_string()
+        match self.state {
+            // GNOME's appindicator host prefers a non-empty icon name over a
+            // pixmap, so the animated spinner must leave the name empty.
+            TrayState::Transcribing => String::new(),
+            _ => self.icon().to_string(),
+        }
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        match self.state {
+            TrayState::Transcribing => spinner_icons(self.spinner_frame),
+            _ => Vec::new(),
+        }
     }
 
     fn attention_icon_name(&self) -> String {
@@ -241,6 +263,7 @@ pub fn spawn(labels: Labels, tx: Sender<Command>) -> Option<TrayHandle> {
         labels,
         state: TrayState::Idle,
         elapsed: "0:00".to_string(),
+        spinner_frame: 0,
         tx,
     };
     match tray.assume_sni_available(true).spawn() {
@@ -258,4 +281,184 @@ pub fn update(handle: &TrayHandle, labels: Labels, state: TrayState, elapsed: St
         tray.state = state;
         tray.elapsed = elapsed;
     });
+}
+
+/// Advance the "recognizing" spinner by one frame.
+///
+/// Called from the daemon's 100 ms tick, so a full turn takes 1.2 seconds.
+pub fn spin(handle: &TrayHandle) {
+    handle.update(|tray| {
+        if tray.state == TrayState::Transcribing {
+            tray.spinner_frame = (tray.spinner_frame + 1) % SPINNER_FRAMES;
+        }
+    });
+}
+
+/// Return the spinner at the requested angle in the panel sizes used by
+/// GNOME Shell. Generating all frames once keeps the animation cheap.
+fn spinner_icons(frame: u8) -> Vec<ksni::Icon> {
+    static ICONS: OnceLock<Vec<Vec<ksni::Icon>>> = OnceLock::new();
+
+    let frames = ICONS.get_or_init(|| {
+        (0..SPINNER_FRAMES)
+            .map(|frame| {
+                [16, 32, 64]
+                    .into_iter()
+                    .map(|size| spinner_icon(size, frame))
+                    .collect()
+            })
+            .collect()
+    });
+    frames[frame as usize % SPINNER_FRAMES as usize].clone()
+}
+
+fn spinner_icon(size: i32, frame: u8) -> ksni::Icon {
+    const SAMPLES: i32 = 4;
+
+    let center = size as f64 / 2.0;
+    let radius = size as f64 * 0.29;
+    let half_width = size as f64 * 0.06;
+    let head =
+        -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * frame as f64 / SPINNER_FRAMES as f64;
+    let tail = head - SPINNER_SWEEP;
+    let head_x = center + radius * head.cos();
+    let head_y = center + radius * head.sin();
+    let tail_x = center + radius * tail.cos();
+    let tail_y = center + radius * tail.sin();
+    let half_width_squared = half_width * half_width;
+    let mut data = vec![0u8; (size * size * 4) as usize];
+
+    for y in 0..size {
+        for x in 0..size {
+            let pixel_x = x as f64 + 0.5;
+            let pixel_y = y as f64 + 0.5;
+            let distance = ((pixel_x - center).powi(2) + (pixel_y - center).powi(2)).sqrt();
+            // Skip pixels that are too far away to touch the arc or its caps.
+            if (distance - radius).abs() > half_width + 1.0 {
+                continue;
+            }
+
+            let mut alpha = 0.0;
+            for sample_row in 0..SAMPLES {
+                for sample_column in 0..SAMPLES {
+                    let sample_x = x as f64 + (sample_column as f64 + 0.5) / SAMPLES as f64;
+                    let sample_y = y as f64 + (sample_row as f64 + 0.5) / SAMPLES as f64;
+
+                    let from_head = (sample_x - head_x).powi(2) + (sample_y - head_y).powi(2);
+                    if from_head <= half_width_squared {
+                        alpha += 1.0;
+                        continue;
+                    }
+                    let from_tail = (sample_x - tail_x).powi(2) + (sample_y - tail_y).powi(2);
+                    if from_tail <= half_width_squared {
+                        alpha += 1.0 - SPINNER_TAPER;
+                        continue;
+                    }
+
+                    let dx = sample_x - center;
+                    let dy = sample_y - center;
+                    let distance = (dx * dx + dy * dy).sqrt();
+                    if (distance - radius).abs() > half_width {
+                        continue;
+                    }
+                    let delta = (head - dy.atan2(dx)).rem_euclid(std::f64::consts::TAU);
+                    if delta <= SPINNER_SWEEP {
+                        alpha += 1.0 - SPINNER_TAPER * (delta / SPINNER_SWEEP);
+                    }
+                }
+            }
+
+            let alpha = (alpha / (SAMPLES * SAMPLES) as f64 * 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            if alpha > 0 {
+                let offset = ((y * size + x) * 4) as usize;
+                // StatusNotifierItem pixmaps are ARGB32 in network byte order.
+                data[offset] = alpha;
+                data[offset + 1] = 255;
+                data[offset + 2] = 255;
+                data[offset + 3] = 255;
+            }
+        }
+    }
+
+    ksni::Icon {
+        width: size,
+        height: size,
+        data,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn visible_bounds(icon: &ksni::Icon) -> (i32, i32, i32, i32) {
+        let mut min_x = icon.width;
+        let mut min_y = icon.height;
+        let mut max_x = -1;
+        let mut max_y = -1;
+        for y in 0..icon.height {
+            for x in 0..icon.width {
+                let alpha = icon.data[((y * icon.width + x) * 4) as usize];
+                if alpha > 0 {
+                    min_x = min_x.min(x);
+                    min_y = min_y.min(y);
+                    max_x = max_x.max(x);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        (min_x, min_y, max_x, max_y)
+    }
+
+    #[test]
+    fn spinner_provides_panel_sizes_with_argb_data() {
+        let icons = spinner_icons(0);
+        assert_eq!(
+            icons
+                .iter()
+                .map(|icon| (icon.width, icon.height))
+                .collect::<Vec<_>>(),
+            vec![(16, 16), (32, 32), (64, 64)]
+        );
+        for icon in icons {
+            assert_eq!(icon.data.len(), (icon.width * icon.height * 4) as usize);
+        }
+    }
+
+    #[test]
+    fn spinner_is_smaller_than_the_slot_and_centered() {
+        let icon = &spinner_icons(0)[0];
+        let (min_x, min_y, max_x, max_y) = visible_bounds(icon);
+        assert!(min_x >= 2 && min_y >= 2);
+        assert!(max_x <= icon.width - 3 && max_y <= icon.height - 3);
+        let center_x = (min_x + max_x + 1) as f32 / 2.0;
+        let center_y = (min_y + max_y + 1) as f32 / 2.0;
+        assert!((center_x - icon.width as f32 / 2.0).abs() <= 1.0);
+        assert!((center_y - icon.height as f32 / 2.0).abs() <= 1.0);
+    }
+
+    #[test]
+    fn spinner_rotates_and_fades_between_frames() {
+        let first = &spinner_icons(0)[1];
+        let next = &spinner_icons(1)[1];
+        assert_ne!(first.data, next.data);
+
+        let alphas: Vec<u8> = first
+            .data
+            .chunks_exact(4)
+            .map(|pixel| pixel[0])
+            .filter(|alpha| *alpha > 0)
+            .collect();
+        assert!(alphas.contains(&255));
+        assert!(alphas.iter().any(|alpha| *alpha < 255));
+        assert!(
+            first
+                .data
+                .chunks_exact(4)
+                .filter(|pixel| pixel[0] > 0)
+                .all(|pixel| pixel[1..] == [255, 255, 255])
+        );
+    }
 }

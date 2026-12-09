@@ -521,6 +521,12 @@ impl Daemon {
             }
         }
 
+        if matches!(*self.status.borrow(), Status::Transcribing) {
+            if let Some(tray) = &self.tray {
+                tray::spin(tray);
+            }
+        }
+
         let (elapsed_seconds, should_stop, silent) = {
             let status = self.status.borrow();
             let Status::Recording(start) = &*status else {

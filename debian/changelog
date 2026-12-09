@@ -1,3 +1,13 @@
+dictate (1.0.3-1) unstable; urgency=medium
+
+  * Replace the static circular-arrows tray icon with a centered animated
+    spinner while recognition runs: twelve ARGB32 frames at 16, 32, and
+    64 pixels, advanced every 100 ms from the daemon tick.
+  * Draw the spinner slightly smaller than the tray slot with a tapered
+    270-degree arc so the rotation stays readable at panel-icon size.
+
+ -- Nebugodanesser <nebugodanesser@users.noreply.github.com>  Wed, 09 Dec 2026 19:20:00 +0300
+
 dictate (1.0.2-1) unstable; urgency=medium
 
   * Add a configurable GNOME global shortcut, registered as a custom
