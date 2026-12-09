@@ -58,6 +58,11 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.2" date="2026-12-09" type="stable">
+      <description>
+        <p>Adds a configurable GNOME global shortcut (Ctrl+Shift+D by default), trims silence in file transcription, fixes automatic stop after silence, makes custom model folders authoritative, localizes insertion errors, and adds model-download timeouts.</p>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-07" type="stable">
       <description>
         <p>Start the ydotool background service automatically on Ubuntu 26.04 and other systems where ydotool 1.x needs the ydotoold daemon. When insertion still fails, the notification now shows the actual ydotool error.</p>

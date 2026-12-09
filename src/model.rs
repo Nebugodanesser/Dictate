@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
@@ -272,7 +273,18 @@ where
         total: declared_bytes,
     });
 
-    let mut response = match ureq::get(url).call() {
+    // A stalled connection must not leave the GUI progress bar hanging
+    // forever. Per-read timeouts restart for every chunk, so a slow but
+    // healthy 236 MiB download still completes.
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_per_read(Some(Duration::from_secs(30)))
+            .build(),
+    );
+
+    let mut response = match agent.get(url).call() {
         Ok(response) => response,
         Err(error) => {
             anyhow::bail!(i18n.tf(

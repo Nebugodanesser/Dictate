@@ -133,7 +133,7 @@ impl ksni::Tray for Tray {
         };
         ToolTip {
             icon_name: self.icon().to_string(),
-            title: self.labels.ready.clone(),
+            title: self.title_text(),
             description,
             ..Default::default()
         }

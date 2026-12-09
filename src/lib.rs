@@ -4,6 +4,7 @@ pub mod audio;
 pub mod control;
 pub mod daemon;
 pub mod gui;
+pub mod hotkey;
 pub mod i18n;
 pub mod inject;
 pub mod model;

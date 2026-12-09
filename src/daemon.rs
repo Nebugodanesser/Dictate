@@ -21,6 +21,7 @@ use crate::control::{
     self, Command, STATE_IDLE, STATE_RECORDING, STATE_TRANSCRIBING, STATE_WAITING,
 };
 use crate::gui::{self, APP_ID, SettingsUi};
+use crate::hotkey;
 use crate::i18n::I18n;
 use crate::inject;
 use crate::paths;
@@ -64,6 +65,7 @@ struct Daemon {
     model_ready: Cell<bool>,
     last_model_check: Cell<Instant>,
     last_tray_second: Cell<u64>,
+    last_sound: Cell<Instant>,
     max_level: Cell<f32>,
 }
 
@@ -71,6 +73,14 @@ pub fn run(i18n: I18n, settings: Settings, initial_show: bool) -> glib::ExitCode
     if let Err(error) = adw::init() {
         eprintln!("dictate: cannot initialise libadwaita: {error}");
         return glib::ExitCode::FAILURE;
+    }
+
+    // Register the default shortcut on the first start, so dictation works
+    // without opening the settings window. A binding changed in GNOME later is
+    // preserved by `ensure_installed`.
+    if let Err(error) = hotkey::ensure_installed(&settings.hotkey, &i18n.t("hotkey_shortcut_name"))
+    {
+        tracing::warn!(%error, "could not register the global shortcut");
     }
 
     gui::apply_appearance(settings.appearance);
@@ -110,6 +120,7 @@ pub fn run(i18n: I18n, settings: Settings, initial_show: bool) -> glib::ExitCode
         model_ready: Cell::new(model_ready),
         last_model_check: Cell::new(Instant::now()),
         last_tray_second: Cell::new(u64::MAX),
+        last_sound: Cell::new(Instant::now()),
         max_level: Cell::new(0.0),
     });
 
@@ -268,6 +279,18 @@ impl Daemon {
         );
     }
 
+    fn notify_paste_error(&self, detail: &str) {
+        let i18n = self.i18n.borrow();
+        let shortcut = self.settings.borrow().paste_shortcut.label().to_string();
+        self.notify(
+            &i18n.t("notify_paste_title"),
+            &i18n.tf(
+                "notify_paste_body",
+                &[("error", detail.to_string()), ("shortcut", shortcut)],
+            ),
+        );
+    }
+
     fn notify_nothing_heard(&self) {
         let i18n = self.i18n.borrow();
         self.notify(&i18n.t(NOTHING_HEARD_TITLE), &i18n.t("notify_nothing_body"));
@@ -316,6 +339,7 @@ impl Daemon {
             Ok(capture) => {
                 *self.capture.borrow_mut() = Some(capture);
                 self.max_level.set(0.0);
+                self.last_sound.set(Instant::now());
                 self.last_tray_second.set(u64::MAX);
                 self.set_status(Status::Recording(Instant::now()));
             }
@@ -431,11 +455,7 @@ impl Daemon {
 
     fn inject_text(self: &Rc<Self>, text: String) {
         let Some(display) = gtk::gdk::Display::default() else {
-            self.notify_error(
-                "notify_paste_title",
-                "notify_paste_body",
-                "no display is available",
-            );
+            self.notify_paste_error("no display is available");
             self.set_status(Status::Idle);
             return;
         };
@@ -447,7 +467,7 @@ impl Daemon {
                 return;
             };
             if let Err(error) = result {
-                daemon.notify_error("notify_paste_title", "notify_paste_body", &error);
+                daemon.notify_paste_error(&error);
             }
             daemon.set_status(Status::Idle);
         });
@@ -509,12 +529,18 @@ impl Daemon {
 
             let elapsed = start.elapsed();
             if let Some(capture) = &*self.capture.borrow() {
-                self.max_level
-                    .set(self.max_level.get().max(capture.level()));
+                let level = capture.level();
+                self.max_level.set(self.max_level.get().max(level));
+                // Track the last moment sound was heard rather than the peak
+                // of the whole recording: otherwise speech at the beginning
+                // keeps a recording alive forever after the user stops talking.
+                if level >= SILENT_LEVEL {
+                    self.last_sound.set(Instant::now());
+                }
             }
 
-            let silent = elapsed >= Duration::from_secs(SILENT_STOP_SECONDS)
-                && self.max_level.get() < SILENT_LEVEL;
+            let silent =
+                self.last_sound.get().elapsed() >= Duration::from_secs(SILENT_STOP_SECONDS);
             let should_stop = elapsed >= Duration::from_secs(MAX_RECORDING_SECONDS) || silent;
             (elapsed.as_secs(), should_stop, silent)
         };
@@ -525,9 +551,8 @@ impl Daemon {
         }
 
         if should_stop {
+            tracing::debug!(silent, "stopping the recording automatically");
             // Stop through the normal path so the VAD message is shown once.
-            // `silent` is kept for a debug-friendly distinction below.
-            let _ = silent;
             self.stop_recording();
         }
 

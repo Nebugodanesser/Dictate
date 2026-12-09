@@ -19,7 +19,7 @@ Turn speech into text on your own machine. Powered by the open GigaAM v4 model �
 ## Features
 
 - **Tray-first dictation** — Dictate lives in the system tray. Click the icon, speak, click again, and the text appears in the active window.
-- **A shortcut you choose** — bind `dictate --toggle` to any GNOME keyboard shortcut and dictate without touching the mouse.
+- **A shortcut you choose** — on first start Dictate adds `Ctrl+Shift+D` to GNOME's custom shortcuts. Change the combination in its settings, or bind `dictate --toggle` manually in any desktop.
 - **Local recognition** — GigaAM v4 runs on your CPU through ONNX Runtime. The model is small enough for an ordinary laptop.
 - **Russian with punctuation** — the end-to-end model adds punctuation and capitalization, so the result is ready to paste.
 - **No dead air** — a lightweight voice detector trims silence before recognition and reports when nothing was heard, so the model never runs on an empty recording.
@@ -50,7 +50,7 @@ Turn speech into text on your own machine. Powered by the open GigaAM v4 model �
 Download the `.deb` from [Releases](https://github.com/Nebugodanesser/Dictate/releases) and install it:
 
 ```bash
-sudo apt install ./dictate_1.0.1-1_amd64.deb
+sudo apt install ./dictate_1.0.2-1_amd64.deb
 ```
 
 The package installs the `dictate` binary, the desktop entry, the icon, the English and Russian translations, and an autostart entry so the tray is available right after login. It also installs the runtime tools: `pulseaudio-utils` for recording, `wl-clipboard` for clipboard access on Wayland, and `ydotool` for automatic insertion. The model is **not** bundled — it is downloaded on first use, so the package stays small.
@@ -59,7 +59,7 @@ Debian 13 ships `ydotool` only in `trixie-backports`. If the install reports tha
 
 ```bash
 sudo apt install -t trixie-backports ydotool
-sudo apt install ./dictate_1.0.1-1_amd64.deb
+sudo apt install ./dictate_1.0.2-1_amd64.deb
 ```
 
 Only one Dictate process runs at a time. Launching Dictate again, or running `dictate --settings`, talks to the existing tray process and opens its settings window.
@@ -113,7 +113,9 @@ dictate --transcribe recording.wav --json
 dictate --lang ru --help
 ```
 
-`--json` prints the recognized text together with the source format, decoding time, model load time, peak RSS, and inference statistics.
+`--json` prints the recognized text together with the source format, whether speech was found, decoding time, model load time, peak RSS, and inference statistics.
+
+Like live dictation, file transcription trims silence before running the model; `--no-vad` disables this for audio that has already been prepared.
 
 ### Dictation
 
@@ -135,13 +137,14 @@ Recording stops automatically after 60 seconds, or after 12 seconds without any 
 
 ### Keyboard shortcut
 
-GNOME does not let a background application register a global shortcut by itself, so add one in **Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts**.
+GNOME does not let a background application grab keys directly, so Dictate asks GNOME to create a custom shortcut. Open **Dictate → Settings → Dictation → Global shortcut**.
 
-1. Click **+** and name it **Dictate**.
-2. Set the command to `dictate --toggle`.
-3. Choose a key combination, for example `Ctrl+Alt+D`.
+1. On first start Dictate adds `Ctrl+Shift+D` automatically.
+2. Click the row and press another combination with `Ctrl`, `Alt`, or `Super` to change it. `Esc` cancels; `Backspace` or `Delete` removes the shortcut. A combination changed in GNOME Settings is picked up the next time the window opens.
+3. Click **Apply**, or finish a new combination, to add or update the entry. GNOME stores it with the name **Dictate** (**Диктовка** in Russian) and the command `dictate --toggle`, and it appears under **Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts**.
+4. The shortcut works while Dictate runs in the tray, whether or not the settings window is open. The first press starts recording, the second stops it and inserts the text.
 
-The same command can be bound by any other desktop environment. The first press starts recording, the second stops it and inserts the text.
+GNOME has no separate third-party category for shortcuts, so the entry lives in its **Custom Shortcuts** list. On desktops without GNOME, Dictate saves the chosen combination but cannot register it automatically; add `dictate --toggle` in the system keyboard settings as a custom shortcut.
 
 ### Insertion
 
@@ -189,6 +192,7 @@ Dictate ships with English and Russian. By default it follows `LANGUAGE`, `LC_AL
 | `--quit` | Ask the running instance to quit. |
 | `--stats` | Print timings, RTF, and peak memory. |
 | `--json` | Print the result as JSON. |
+| `--no-vad` | Do not trim silence before recognition. |
 | `--lang <system\|en\|ru>` | Interface language. |
 | `-v`, `-vv`, `-vvv` | Log level: info, debug, trace. |
 
@@ -209,6 +213,9 @@ model_dir = "/mnt/data/dictate/gigaam-v4"
 
 # ctrl_v, or ctrl_shift_v for terminals.
 paste_shortcut = "ctrl_v"
+
+# Global shortcut for `dictate --toggle`, in GTK accelerator syntax.
+hotkey = "<Control><Shift>d"
 ```
 
 Command-line flags win over the settings file. `--lang` overrides `DICTATE_LANG`, which overrides `language`; `--model-dir` overrides `model_dir`.
@@ -252,7 +259,7 @@ cargo install cargo-deb
 make deb
 ```
 
-The package is written to `target/debian/dictate_1.0.1-1_amd64.deb`. It is built on Ubuntu 24.04 and runs on Debian 13, Ubuntu 24.04, and Ubuntu 26.04 because the binary only requires glibc 2.39 or newer, GTK 4.10, and libadwaita 1.4. The model remains a first-run download.
+The package is written to `target/debian/dictate_1.0.2-1_amd64.deb`. It is built on Ubuntu 24.04 and runs on Debian 13, Ubuntu 24.04, and Ubuntu 26.04 because the binary only requires glibc 2.39 or newer, GTK 4.10, and libadwaita 1.4. The model remains a first-run download.
 
 For an offline installation, copy `~/.dictate/models/gigaam-v4/` from a machine that already has the model, or install the same two files into `/usr/share/dictate/models/gigaam-v4/`; Dictate searches that system directory too.
 

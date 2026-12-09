@@ -11,8 +11,9 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 
+use crate::hotkey;
 use crate::i18n::I18n;
 use crate::model::{self, DownloadEvent, ModelFiles};
 use crate::paths;
@@ -24,12 +25,15 @@ pub const APP_ID: &str = "io.github.nebugodanesser.Dictate";
 pub struct SettingsUi {
     window: adw::ApplicationWindow,
     refresh_from_disk: Rc<dyn Fn()>,
+    refresh_hotkey: Rc<dyn Fn()>,
 }
 
 impl SettingsUi {
-    /// Show the window and pick up a model that may have appeared on disk.
+    /// Show the window and pick up a model that may have appeared on disk, and
+    /// a shortcut that may have changed in GNOME Settings in the meantime.
     pub fn present(&self) {
         (self.refresh_from_disk)();
+        (self.refresh_hotkey)();
         self.window.present();
     }
 }
@@ -73,7 +77,7 @@ pub fn build(
         .application(app)
         .title(i18n.borrow().t("settings_title"))
         .default_width(560)
-        .default_height(610)
+        .default_height(680)
         .build();
 
     let header = adw::HeaderBar::new();
@@ -162,11 +166,35 @@ pub fn build(
         .title(i18n.borrow().t("settings_dictation_group"))
         .description(i18n.borrow().t("settings_dictation_hint"))
         .build();
+
+    // The row both records a new key combination and, through the suffix
+    // button, (re)registers the current one as a GNOME custom shortcut.
+    let hotkey_row = adw::ActionRow::builder()
+        .title(i18n.borrow().t("settings_hotkey"))
+        .build();
+    hotkey_row.add_prefix(&gtk::Image::from_icon_name(
+        "preferences-desktop-keyboard-shortcuts-symbolic",
+    ));
+    hotkey_row.set_activatable(true);
+    hotkey_row.set_tooltip_text(Some(&i18n.borrow().t("settings_hotkey_press")));
+
+    let hotkey_button = gtk::Button::with_label(&i18n.borrow().t("settings_hotkey_apply"));
+    hotkey_button.add_css_class("flat");
+    hotkey_button.set_valign(gtk::Align::Center);
+
+    let hotkey_chevron = gtk::Image::from_icon_name("go-next-symbolic");
+    hotkey_chevron.add_css_class("dim-label");
+    hotkey_chevron.set_margin_start(4);
+
+    hotkey_row.add_suffix(&hotkey_button);
+    hotkey_row.add_suffix(&hotkey_chevron);
+
     let paste_row = adw::ComboRow::builder()
         .title(i18n.borrow().t("settings_paste_shortcut"))
         .build();
     paste_row.add_prefix(&gtk::Image::from_icon_name("input-keyboard-symbolic"));
     set_paste_model(&paste_row, &i18n.borrow(), settings.borrow().paste_shortcut);
+    dictation_group.add(&hotkey_row);
     dictation_group.add(&paste_row);
     page.add(&dictation_group);
 
@@ -277,6 +305,73 @@ pub fn build(
     };
     refresh_from_disk();
 
+    let capturing = Rc::new(Cell::new(false));
+
+    // Repaint the hotkey row: current combination, capture prompt, and whether
+    // GNOME already has a matching custom shortcut. Reading GNOME's settings is
+    // cheap and also notices changes made in the system Settings window.
+    let render_hotkey: Rc<dyn Fn()> = {
+        let i18n = Rc::clone(&i18n);
+        let settings = Rc::clone(&settings);
+        let hotkey_row = hotkey_row.clone();
+        let hotkey_button = hotkey_button.clone();
+        let capturing = Rc::clone(&capturing);
+
+        Rc::new(move || {
+            let i18n = i18n.borrow();
+            let configured = settings.borrow().hotkey.clone();
+            let capturing_now = capturing.get();
+
+            hotkey_row.set_title(&i18n.t("settings_hotkey"));
+            hotkey_row.set_tooltip_text(Some(&i18n.t("settings_hotkey_press")));
+            hotkey_button.set_label(&i18n.t("settings_hotkey_apply"));
+            hotkey_button
+                .set_visible(!capturing_now && !configured.is_empty() && hotkey::is_available());
+            hotkey_row.set_activatable(!capturing_now);
+
+            if capturing_now {
+                hotkey_row.set_subtitle(&i18n.t("settings_hotkey_press"));
+                return;
+            }
+
+            if configured.is_empty() {
+                hotkey_row.set_subtitle(&i18n.t("settings_hotkey_none"));
+                return;
+            }
+
+            let label = hotkey::display(&configured);
+            let subtitle = match hotkey::current_binding() {
+                Some(binding) if binding == configured => {
+                    i18n.tf("settings_hotkey_registered", &[("shortcut", label)])
+                }
+                Some(_) => i18n.tf("settings_hotkey_not_registered", &[("shortcut", label)]),
+                None => i18n.tf("settings_hotkey_manual", &[("shortcut", label)]),
+            };
+            hotkey_row.set_subtitle(&subtitle);
+        })
+    };
+    // GNOME's system Settings window is also a valid place to change the
+    // binding once the entry exists. On every presentation, adopt the value
+    // stored in GNOME so the app does not overwrite it later with a stale one.
+    let refresh_hotkey: Rc<dyn Fn()> = {
+        let settings = Rc::clone(&settings);
+        let render_hotkey = Rc::clone(&render_hotkey);
+
+        Rc::new(move || {
+            if let Some(binding) = hotkey::current_binding() {
+                if !binding.is_empty() {
+                    let mut settings = settings.borrow_mut();
+                    if settings.hotkey != binding {
+                        settings.hotkey = binding;
+                        let _ = settings.save();
+                    }
+                }
+            }
+            render_hotkey();
+        })
+    };
+    refresh_hotkey();
+
     let updating = Rc::new(Cell::new(false));
 
     let retranslate: Rc<dyn Fn()> = {
@@ -292,6 +387,7 @@ pub fn build(
         let language_row = language_row.clone();
         let paste_row = paste_row.clone();
         let render_status = Rc::clone(&render_status);
+        let render_hotkey = Rc::clone(&render_hotkey);
         let updating = Rc::clone(&updating);
 
         Rc::new(move || {
@@ -315,6 +411,7 @@ pub fn build(
                 set_paste_model(&paste_row, &i18n, settings.borrow().paste_shortcut);
             }
             render_status();
+            render_hotkey();
             updating.set(false);
         })
     };
@@ -539,7 +636,143 @@ pub fn build(
         });
     }
 
-    window.connect_close_request(|window| {
+    {
+        let settings = Rc::clone(&settings);
+        let i18n = Rc::clone(&i18n);
+        let toast_overlay = toast_overlay.clone();
+        let render_hotkey = Rc::clone(&render_hotkey);
+
+        hotkey_button.connect_clicked(move |_| {
+            let accelerator = settings.borrow().hotkey.clone();
+            if accelerator.is_empty() {
+                return;
+            }
+
+            let name = i18n.borrow().t("hotkey_shortcut_name");
+            match hotkey::install(&accelerator, &name) {
+                Ok(()) => toast_overlay
+                    .add_toast(adw::Toast::new(&i18n.borrow().t("settings_hotkey_saved"))),
+                Err(error) => toast_overlay.add_toast(adw::Toast::new(
+                    &i18n
+                        .borrow()
+                        .tf("settings_hotkey_install_failed", &[("error", error)]),
+                )),
+            }
+            render_hotkey();
+        });
+    }
+
+    {
+        let capturing = Rc::clone(&capturing);
+        let render_hotkey = Rc::clone(&render_hotkey);
+
+        hotkey_row.connect_activated(move |_| {
+            capturing.set(true);
+            render_hotkey();
+        });
+    }
+
+    {
+        let capturing = Rc::clone(&capturing);
+        let settings = Rc::clone(&settings);
+        let i18n = Rc::clone(&i18n);
+        let toast_overlay = toast_overlay.clone();
+        let render_hotkey = Rc::clone(&render_hotkey);
+
+        let controller = gtk::EventControllerKey::new();
+        controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        controller.connect_key_pressed(move |_, keyval, _keycode, state| {
+            if !capturing.get() {
+                return glib::Propagation::Proceed;
+            }
+
+            let supported = gdk::ModifierType::CONTROL_MASK
+                | gdk::ModifierType::ALT_MASK
+                | gdk::ModifierType::SHIFT_MASK
+                | gdk::ModifierType::SUPER_MASK;
+            let modifiers = state & supported;
+
+            if keyval == gdk::Key::Escape {
+                capturing.set(false);
+                render_hotkey();
+                return glib::Propagation::Stop;
+            }
+
+            if keyval == gdk::Key::BackSpace || keyval == gdk::Key::Delete {
+                capturing.set(false);
+                {
+                    let mut settings = settings.borrow_mut();
+                    settings.hotkey.clear();
+                    if let Err(error) = settings.save() {
+                        toast_overlay.add_toast(adw::Toast::new(
+                            &i18n
+                                .borrow()
+                                .tf("settings_save_failed", &[("error", error.to_string())]),
+                        ));
+                    }
+                }
+                if let Err(error) = hotkey::remove() {
+                    toast_overlay.add_toast(adw::Toast::new(
+                        &i18n
+                            .borrow()
+                            .tf("settings_hotkey_install_failed", &[("error", error)]),
+                    ));
+                }
+                render_hotkey();
+                return glib::Propagation::Stop;
+            }
+
+            // A global shortcut needs a real modifier; Shift+letter alone
+            // would steal ordinary typing.
+            let strong = modifiers.intersects(
+                gdk::ModifierType::CONTROL_MASK
+                    | gdk::ModifierType::ALT_MASK
+                    | gdk::ModifierType::SUPER_MASK,
+            );
+            if !strong || !gtk::accelerator_valid(keyval, modifiers) {
+                return glib::Propagation::Stop;
+            }
+
+            let accelerator = gtk::accelerator_name(keyval, modifiers).to_string();
+            capturing.set(false);
+            {
+                let mut settings = settings.borrow_mut();
+                settings.hotkey = accelerator.clone();
+                if let Err(error) = settings.save() {
+                    toast_overlay.add_toast(adw::Toast::new(
+                        &i18n
+                            .borrow()
+                            .tf("settings_save_failed", &[("error", error.to_string())]),
+                    ));
+                }
+            }
+
+            if hotkey::is_available() {
+                let name = i18n.borrow().t("hotkey_shortcut_name");
+                match hotkey::install(&accelerator, &name) {
+                    Ok(()) => toast_overlay
+                        .add_toast(adw::Toast::new(&i18n.borrow().t("settings_hotkey_saved"))),
+                    Err(error) => toast_overlay.add_toast(adw::Toast::new(
+                        &i18n
+                            .borrow()
+                            .tf("settings_hotkey_install_failed", &[("error", error)]),
+                    )),
+                }
+            } else {
+                toast_overlay.add_toast(adw::Toast::new(
+                    &i18n.borrow().t("settings_hotkey_saved_manual"),
+                ));
+            }
+
+            render_hotkey();
+            glib::Propagation::Stop
+        });
+        window.add_controller(controller);
+    }
+
+    let capturing_for_close = Rc::clone(&capturing);
+    window.connect_close_request(move |window| {
+        capturing_for_close.set(false);
         window.set_visible(false);
         glib::Propagation::Stop
     });
@@ -547,6 +780,7 @@ pub fn build(
     SettingsUi {
         window,
         refresh_from_disk,
+        refresh_hotkey,
     }
 }
 

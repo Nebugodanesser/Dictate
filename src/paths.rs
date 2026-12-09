@@ -100,9 +100,10 @@ pub fn model_dirs(custom: Option<&Path>) -> Vec<PathBuf> {
 
 /// Resolve model and vocabulary paths.
 ///
-/// Priority: explicit CLI flags, environment variables, `~/.dictate`, system
-/// directories. If only one path is given, the other is looked up in the same
-/// directory first.
+/// Priority: explicit CLI flags, environment variables, a configured custom
+/// directory, `~/.dictate`, system directories. If only one path is given, the
+/// other is looked up in the same directory first. A configured directory is
+/// authoritative: when it has no model, the system copies are not used.
 pub fn resolve_model(
     i18n: &I18n,
     model: Option<PathBuf>,
@@ -125,7 +126,26 @@ pub fn resolve_model(
     if let Some(m) = env_model.as_ref().and_then(|p| p.parent()) {
         dirs.push(m.to_path_buf());
     }
-    dirs.extend(model_dirs(custom_dir));
+
+    // A configured custom directory is authoritative, like in
+    // `installed_model_dir`: do not silently fall back to another copy when
+    // the user explicitly chose a folder.
+    match custom_dir {
+        Some(dir) => {
+            if !dirs.iter().any(|candidate| candidate == dir) {
+                dirs.push(dir.to_path_buf());
+            }
+        }
+        None => dirs.extend(model_dirs(None)),
+    }
+
+    // Report only the folders that were really searched: with a custom
+    // directory the default and system copies are intentionally skipped.
+    let searched = dirs
+        .iter()
+        .map(|d| format!("  {}", d.display()))
+        .collect::<Vec<_>>()
+        .join("\n");
 
     for dir in dirs {
         let m = model
@@ -140,12 +160,6 @@ pub fn resolve_model(
             return Ok((m, v));
         }
     }
-
-    let searched = model_dirs(custom_dir)
-        .iter()
-        .map(|d| format!("  {}", d.display()))
-        .collect::<Vec<_>>()
-        .join("\n");
 
     anyhow::bail!(i18n.tf(
         "model_not_found",

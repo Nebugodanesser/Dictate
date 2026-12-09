@@ -1,3 +1,22 @@
+dictate (1.0.2-1) unstable; urgency=medium
+
+  * Add a configurable GNOME global shortcut, registered as a custom
+    shortcut on first start (Ctrl+Shift+D by default) and backed by
+    `dictate --toggle`, so recording works without touching the mouse.
+  * Trim silence in `--transcribe` before loading the model, skip
+    recognition when no speech is found, report `speech_found` in JSON,
+    and add `--no-vad` for pre-trimmed audio.
+  * Stop recordings after 12 seconds of silence measured from the last
+    detected sound instead of the peak level of the whole recording.
+  * Treat a configured model directory as authoritative and list only the
+    folders that were actually searched when the model is missing.
+  * Show the current state in the tray tooltip, mention the configured
+    paste shortcut in insertion errors, and add timeouts to model
+    downloads.
+  * Update the README and English/Russian translations.
+
+ -- Nebugodanesser <nebugodanesser@users.noreply.github.com>  Wed, 09 Dec 2026 18:35:00 +0300
+
 dictate (1.0.1-1) unstable; urgency=medium
 
   * Start the ydotool background service automatically on systems where

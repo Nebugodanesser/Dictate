@@ -6,7 +6,7 @@ use anyhow::Result;
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser};
 use serde::Serialize;
 
-use dictate::audio::wav;
+use dictate::audio::{vad, wav};
 use dictate::control::{self, Command};
 use dictate::daemon;
 use dictate::gui;
@@ -48,6 +48,10 @@ struct Cli {
     /// Print the result as JSON
     #[arg(long)]
     json: bool,
+
+    /// Do not trim silence before recognition
+    #[arg(long)]
+    no_vad: bool,
 
     /// Log level: -v info, -vv debug, -vvv trace
     #[arg(short, long, action = ArgAction::Count)]
@@ -100,6 +104,7 @@ struct JsonOutput<'a> {
     source_rate: u32,
     source_channels: u16,
     decoded_seconds: f64,
+    speech_found: bool,
     model_load_ms: f64,
     total_ms: f64,
     peak_rss_kb: Option<u64>,
@@ -215,19 +220,46 @@ fn main() -> Result<()> {
         })?
     };
 
-    let files = model::ensure_model(
-        &i18n,
-        cli.model.clone(),
-        cli.vocab.clone(),
-        model_dir.as_deref(),
-        !cli.no_download,
-    )?;
+    // GigaAM hallucinates words on silence and steady noise, so the CLI trims
+    // silence exactly like the dictation daemon does. `--no-vad` keeps the old
+    // behaviour for callers that hand over already trimmed audio.
+    let trimmed = vad::trim_silence(&audio.samples);
+    let speech_found = !trimmed.is_empty();
+    let samples = if cli.no_vad {
+        audio.samples.clone()
+    } else {
+        trimmed
+    };
+    if !cli.no_vad && !speech_found {
+        eprintln!("{}", i18n.t("vad_no_speech"));
+    }
 
-    let t_load = Instant::now();
-    let mut engine = GigaamV4::load(&files.model, &files.vocab)?;
-    let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
+    let (text, stats, load_ms) = if speech_found {
+        let files = model::ensure_model(
+            &i18n,
+            cli.model.clone(),
+            cli.vocab.clone(),
+            model_dir.as_deref(),
+            !cli.no_download,
+        )?;
 
-    let (text, stats) = engine.transcribe_with_stats(&audio.samples)?;
+        let t_load = Instant::now();
+        let mut engine = GigaamV4::load(&files.model, &files.vocab)?;
+        let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
+
+        let (text, stats) = engine.transcribe_with_stats(&samples)?;
+        (text, stats, load_ms)
+    } else {
+        (
+            String::new(),
+            SttStats {
+                audio_seconds: audio.seconds(),
+                ..Default::default()
+            },
+            0.0,
+        )
+    };
+
     let total_ms = t_all.elapsed().as_secs_f64() * 1000.0;
     let peak_rss_kb = read_peak_rss_kb();
 
@@ -237,6 +269,7 @@ fn main() -> Result<()> {
             source_rate: audio.source_rate,
             source_channels: audio.source_channels,
             decoded_seconds: audio.seconds(),
+            speech_found,
             model_load_ms: load_ms,
             total_ms,
             peak_rss_kb,
@@ -307,6 +340,7 @@ fn translated_command(i18n: &I18n) -> clap::Command {
         ("model_dir", "arg_model_dir"),
         ("stats", "arg_stats"),
         ("json", "arg_json"),
+        ("no_vad", "arg_no_vad"),
         ("verbose", "arg_verbose"),
         ("download_model", "arg_download_model"),
         ("no_download", "arg_no_download"),
