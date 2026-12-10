@@ -128,14 +128,15 @@ impl ksni::Tray for Tray {
     fn icon_name(&self) -> String {
         match self.state {
             // GNOME's appindicator host prefers a non-empty icon name over a
-            // pixmap, so the animated spinner must leave the name empty.
-            TrayState::Transcribing => String::new(),
+            // pixmap, so states drawn as pixmaps must leave the name empty.
+            TrayState::Idle | TrayState::Transcribing => String::new(),
             _ => self.icon().to_string(),
         }
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         match self.state {
+            TrayState::Idle => app_icons(),
             TrayState::Transcribing => spinner_icons(self.spinner_frame),
             _ => Vec::new(),
         }
@@ -389,6 +390,66 @@ fn spinner_icon(size: i32, frame: u8) -> ksni::Icon {
     }
 }
 
+/// Panel sizes rendered for the application icon. Hosts pick the entry that
+/// matches their panel scale (GNOME uses 16 px at 1x and 32 px at 2x).
+const APP_ICON_SIZES: [i32; 6] = [16, 22, 24, 32, 48, 64];
+
+/// The bundled application icon, rasterized into pixmaps at startup. GNOME's
+/// AppIndicator extension does not clear a previous pixmap when an item
+/// switches back to a named icon
+/// (ubuntu/gnome-shell-extension-appindicator#468), so the idle state is
+/// supplied as a pixmap as well.
+const APP_ICON_SVG: &[u8] =
+    include_bytes!("../assets/icons/scalable/apps/io.github.nebugodanesser.Dictate.svg");
+
+fn app_icons() -> Vec<ksni::Icon> {
+    static ICONS: OnceLock<Vec<ksni::Icon>> = OnceLock::new();
+    ICONS
+        .get_or_init(|| {
+            let tree = resvg::usvg::Tree::from_data(APP_ICON_SVG, &resvg::usvg::Options::default())
+                .expect("the bundled application icon is valid SVG");
+            APP_ICON_SIZES
+                .into_iter()
+                .map(|size| app_icon(size, &tree))
+                .collect()
+        })
+        .clone()
+}
+
+fn app_icon(size: i32, tree: &resvg::usvg::Tree) -> ksni::Icon {
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size as u32, size as u32)
+        .expect("panel icon sizes are positive");
+    let scale = size as f32 / tree.size().width();
+    resvg::render(
+        tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+
+    let mut data = vec![0u8; (size * size * 4) as usize];
+    for (source, target) in pixmap.data().chunks_exact(4).zip(data.chunks_exact_mut(4)) {
+        let alpha = source[3];
+        target[0] = alpha;
+        if alpha > 0 {
+            // tiny-skia stores premultiplied RGBA, while StatusNotifierItem
+            // expects straight ARGB32 in network byte order.
+            target[1] = unpremultiply(source[0], alpha);
+            target[2] = unpremultiply(source[1], alpha);
+            target[3] = unpremultiply(source[2], alpha);
+        }
+    }
+
+    ksni::Icon {
+        width: size,
+        height: size,
+        data,
+    }
+}
+
+fn unpremultiply(channel: u8, alpha: u8) -> u8 {
+    (u16::from(channel) * 255 / u16::from(alpha)).min(255) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,5 +521,43 @@ mod tests {
                 .filter(|pixel| pixel[0] > 0)
                 .all(|pixel| pixel[1..] == [255, 255, 255])
         );
+    }
+
+    #[test]
+    fn app_icon_is_rendered_as_yellow_pixmaps() {
+        let icons = app_icons();
+        assert_eq!(
+            icons
+                .iter()
+                .map(|icon| (icon.width, icon.height))
+                .collect::<Vec<_>>(),
+            APP_ICON_SIZES
+                .into_iter()
+                .map(|size| (size, size))
+                .collect::<Vec<_>>()
+        );
+        for icon in icons {
+            assert_eq!(icon.data.len(), (icon.width * icon.height * 4) as usize);
+
+            // The corner lies outside the rounded square and stays transparent.
+            assert_eq!(icon.data[0], 0);
+
+            // The microphone in the middle is dark.
+            let center = icon.data.len() / 2 / 4 * 4;
+            let center_pixel = &icon.data[center..center + 4];
+            assert!(
+                center_pixel[1..].iter().all(|channel| *channel < 80),
+                "center pixel: {center_pixel:?}"
+            );
+
+            // The area between the rounded border and the microphone is yellow.
+            let offset = (((icon.height / 4) * icon.width + icon.width / 8) * 4) as usize;
+            let pixel = &icon.data[offset..offset + 4];
+            assert_eq!(pixel[0], 255, "pixel: {pixel:?}");
+            assert!(
+                pixel[1] > 180 && pixel[2] > 120 && pixel[3] < 120,
+                "pixel: {pixel:?}"
+            );
+        }
     }
 }

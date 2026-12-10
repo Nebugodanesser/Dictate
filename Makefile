@@ -9,7 +9,7 @@ LOCALEDIR ?= $(DATADIR)/dictate/locales
 APP_ID := io.github.nebugodanesser.Dictate
 BINARY := target/release/dictate
 
-.PHONY: all build test run install uninstall deb clean
+.PHONY: all build test run install uninstall deb rpm clean
 
 all: build
 
@@ -24,6 +24,10 @@ run: build
 
 deb: build
 	cargo deb
+
+rpm: build
+	strip -s $(BINARY)
+	cargo generate-rpm
 
 install:
 	@test -x $(BINARY) || { echo "error: $(BINARY) not found; run 'make build' first" >&2; exit 1; }

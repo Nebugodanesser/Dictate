@@ -1,3 +1,21 @@
+dictate (1.0.4-1) unstable; urgency=medium
+
+  * Detect the installed ydotool syntax on every insertion instead of
+    caching it at startup, so installing or upgrading ydotool no longer
+    breaks automatic paste until the tray is restarted.
+  * Support both ydotool 0.1.x named keys and 1.x keycodes, start ydotoold
+    when the keycode dialect is used, and read errors from stdout as well as
+    stderr.
+  * Retry wl-copy once and report the clipboard tool's own error message
+    when writing still fails.
+  * Render the yellow application icon from the bundled SVG into ARGB32
+    panel pixmaps and use a pixmap for the idle tray state, keeping the
+    branded icon without switching from a pixmap back to a named icon.
+  * Add Fedora 45 support and an RPM package.
+  * Add cargo-generate-rpm metadata and a `make rpm` target.
+
+ -- Nebugodanesser <nebugodanesser@users.noreply.github.com>  Thu, 10 Dec 2026 20:00:00 +0300
+
 dictate (1.0.3-1) unstable; urgency=medium
 
   * Replace the static circular-arrows tray icon with a centered animated

@@ -58,6 +58,11 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.4" date="2026-12-10" type="stable">
+      <description>
+        <p>Adds Fedora 45 support and an RPM package. Automatic insertion now detects the installed ydotool syntax on every paste, starts ydotoold when needed, and reports the real ydotool and wl-copy errors. The yellow application icon is rendered from the bundled SVG into panel pixmaps so the idle tray keeps the branded icon.</p>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-12-09" type="stable">
       <description>
         <p>Replaces the static circular-arrows tray icon with a smaller, centered spinner that rotates while recognition is running.</p>

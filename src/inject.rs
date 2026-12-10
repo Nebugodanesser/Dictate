@@ -12,11 +12,10 @@
 //! background process, so it is used when available. GTK's own clipboard is
 //! kept as the X11 and fallback path.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::rc::Rc;
-use std::sync::OnceLock;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -54,7 +53,7 @@ pub fn paste_text(
 /// would fail until the next login. Prepare it in the background at startup.
 pub fn prepare() {
     std::thread::spawn(|| {
-        if !named_keys() {
+        if matches!(key_syntax(), Some(KeySyntax::Keycodes)) {
             let _ = ensure_ydotool_daemon();
         }
     });
@@ -161,29 +160,71 @@ fn read_clipboard() -> Option<String> {
 }
 
 fn write_clipboard(text: &str) -> Result<(), String> {
+    // wl-copy occasionally loses the race with a clipboard owner that is
+    // being replaced (for example immediately after the previous paste).
+    // Retrying once makes that transient failure invisible to the user.
+    let mut last_error = String::new();
+    for attempt in 0..2 {
+        match write_clipboard_once(text) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                last_error = error;
+                if attempt == 0 {
+                    sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+    Err(last_error)
+}
+
+fn write_clipboard_once(text: &str) -> Result<(), String> {
     let mut child = Command::new("wl-copy")
         .arg("--type")
         .arg("text/plain;charset=utf-8")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("could not run wl-copy: {error}"))?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(text.as_bytes())
-            .map_err(|error| format!("could not send text to wl-copy: {error}"))?;
+        if let Err(error) = stdin.write_all(text.as_bytes()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("could not send text to wl-copy: {error}"));
+        }
     }
 
-    let status = child
-        .wait()
-        .map_err(|error| format!("could not wait for wl-copy: {error}"))?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err("wl-copy could not set the clipboard".to_string())
+    // A broken clipboard owner must not freeze the GTK main loop forever.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) => {
+                let mut detail = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    let _ = stderr.read_to_string(&mut detail);
+                }
+                let detail = detail.trim();
+                return Err(if detail.is_empty() {
+                    "wl-copy could not set the clipboard".to_string()
+                } else {
+                    format!("wl-copy could not set the clipboard: {detail}")
+                });
+            }
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("wl-copy did not finish setting the clipboard".to_string());
+            }
+            Ok(None) => sleep(Duration::from_millis(20)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("could not wait for wl-copy: {error}"));
+            }
+        }
     }
 }
 
@@ -199,25 +240,47 @@ fn command_exists(name: &str) -> bool {
 
 fn paste(shortcut: PasteShortcut) -> Result<(), String> {
     // ydotool 0.1.x (Ubuntu 24.04) accepts key names, while ydotool 1.x
-    // accepts Linux keycodes only. Detect the command-line dialect instead of
-    // guessing from the distribution version.
-    let named = named_keys();
-    if !named {
+    // accepts Linux keycodes only. Re-detect on every paste: ydotool may have
+    // been installed after Dictate was already running.
+    let syntax = key_syntax().ok_or_else(|| "ydotool is not installed".to_string())?;
+    tracing::debug!(?syntax, "detected ydotool key syntax");
+    if syntax == KeySyntax::Keycodes {
         ensure_ydotool_daemon()?;
     }
-    let keys: &[&str] = match (named, shortcut) {
-        (true, PasteShortcut::CtrlV) => &["ctrl+v"],
-        (true, PasteShortcut::CtrlShiftV) => &["ctrl+shift+v"],
-        (false, PasteShortcut::CtrlV) => &["29:1", "47:1", "47:0", "29:0"],
-        (false, PasteShortcut::CtrlShiftV) => &["29:1", "42:1", "47:1", "47:0", "42:0", "29:0"],
+    let keys: &[&str] = match (syntax, shortcut) {
+        (KeySyntax::Names, PasteShortcut::CtrlV) => &["ctrl+v"],
+        (KeySyntax::Names, PasteShortcut::CtrlShiftV) => &["ctrl+shift+v"],
+        (KeySyntax::Keycodes, PasteShortcut::CtrlV) => &["29:1", "47:1", "47:0", "29:0"],
+        (KeySyntax::Keycodes, PasteShortcut::CtrlShiftV) => {
+            &["29:1", "42:1", "47:1", "47:0", "42:0", "29:0"]
+        }
     };
 
+    match run_ydotool(keys) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if syntax == KeySyntax::Keycodes
+                && (error.contains("failed to connect socket")
+                    || error.contains("ydotoold")
+                    || error.contains("No such file or directory")) =>
+        {
+            // The daemon may have exited between the socket check and the key
+            // press. Start it once and retry.
+            ensure_ydotool_daemon()?;
+            run_ydotool(keys)
+        }
+        Err(error) => {
+            tracing::debug!(%error, "ydotool could not send the paste shortcut");
+            Err(error)
+        }
+    }
+}
+
+fn run_ydotool(keys: &[&str]) -> Result<(), String> {
     let output = Command::new("ydotool")
         .arg("key")
         .args(keys)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
         .output()
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -230,7 +293,9 @@ fn paste(shortcut: PasteShortcut) -> Result<(), String> {
     if output.status.success() {
         Ok(())
     } else {
-        let detail = String::from_utf8_lossy(&output.stderr);
+        // ydotool 1.x writes its connection errors to stdout, so both streams
+        // are needed to explain a failure instead of blaming /dev/uinput.
+        let detail = combined_output(&output);
         let detail = detail.trim();
         if detail.is_empty() {
             Err(
@@ -274,6 +339,7 @@ fn ensure_ydotool_daemon() -> Result<(), String> {
         return Ok(());
     }
 
+    tracing::debug!("ydotoold socket is missing; trying to start the daemon");
     let mut details = Vec::new();
 
     // The user unit is called `ydotool.service`; it runs the `ydotoold`
@@ -286,29 +352,37 @@ fn ensure_ydotool_daemon() -> Result<(), String> {
         .stderr(Stdio::null())
         .status();
 
-    match Command::new("systemctl")
+    let unit_started = match Command::new("systemctl")
         .args(["--user", "start", "ydotool.service"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()
     {
-        Ok(output) if output.status.success() => {}
+        Ok(output) if output.status.success() => true,
         Ok(output) => {
             let text = String::from_utf8_lossy(&output.stderr).trim().to_string();
             if !text.is_empty() {
                 details.push(text);
             }
+            false
         }
-        Err(error) => details.push(format!("systemctl: {error}")),
-    }
+        Err(error) => {
+            details.push(format!("systemctl: {error}"));
+            false
+        }
+    };
 
-    if wait_for_socket(Duration::from_millis(2000)) {
+    // Only wait for the unit when systemd actually accepted it. Fedora ships
+    // a system-level ydotool.service, not a user unit, and waiting two seconds
+    // there just delays the fallback below.
+    if unit_started && wait_for_socket(Duration::from_millis(2000)) {
         return Ok(());
     }
 
     // Distributions that ship ydotool 1.x without a systemd user unit still
     // provide `ydotoold`; keep it alive in the background as a fallback.
+    tracing::debug!("starting ydotoold as a fallback");
     match Command::new("ydotoold")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -324,25 +398,86 @@ fn ensure_ydotool_daemon() -> Result<(), String> {
         Err(error) => details.push(format!("ydotoold: {error}")),
     }
 
-    if details.is_empty() {
-        Err("ydotoold is not running".to_string())
+    let error = if details.is_empty() {
+        "ydotoold is not running".to_string()
     } else {
-        Err(format!("ydotoold is not running ({})", details.join("; ")))
-    }
+        format!("ydotoold is not running ({})", details.join("; "))
+    };
+    tracing::debug!(%error, "could not start the ydotool daemon");
+    Err(error)
 }
 
-/// True when this ydotool uses names such as `ctrl+v` (0.1.x).
-fn named_keys() -> bool {
-    static NAMED: OnceLock<bool> = OnceLock::new();
-    *NAMED.get_or_init(|| {
-        let Ok(output) = Command::new("ydotool").arg("key").arg("--help").output() else {
-            return true;
-        };
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        text.contains("separated by plus") || text.contains("modifiers and keys")
-    })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeySyntax {
+    /// ydotool 0.1.x: `ctrl+v`.
+    Names,
+    /// ydotool 1.x: `29:1`, `47:1`, ...
+    Keycodes,
+}
+
+/// Detect which key argument syntax the installed ydotool expects.
+///
+/// This deliberately has no global cache. A user can install or upgrade
+/// ydotool while Dictate is running; caching the "not installed" answer would
+/// make every later paste fail until the application is restarted.
+fn key_syntax() -> Option<KeySyntax> {
+    let output = Command::new("ydotool")
+        .args(["key", "--help"])
+        .output()
+        .ok()?;
+    let text = combined_output(&output);
+    // Both 0.1.x and 1.x list the same top-level commands, so only the `key`
+    // help text tells the dialects apart. The fallback matches the original
+    // assumption: an unrecognized help text is treated as the 1.x client.
+    Some(syntax_from_help(&text).unwrap_or(KeySyntax::Keycodes))
+}
+
+fn syntax_from_help(text: &str) -> Option<KeySyntax> {
+    // ydotool 0.1.x: "modifiers and keys, separated by plus (+)", "alt+r".
+    if text.contains("separated by plus") || text.contains("modifiers and keys") {
+        return Some(KeySyntax::Names);
+    }
+    // ydotool 1.x documents raw "KEYCODES" / "<keycode>:<pressed>". Without a
+    // running daemon the same version instead reports a socket error.
+    if text.contains("KEYCODES")
+        || text.contains("<keycode>:<pressed>")
+        || text.contains("failed to connect socket")
+        || text.to_ascii_lowercase().contains("ydotoold")
+    {
+        return Some(KeySyntax::Keycodes);
+    }
+    None
+}
+
+fn combined_output(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_the_ydotool_0_1_dialect() {
+        let help = "Usage: key [--delay <ms>] ...\n\
+                    Each key sequence can be any number of modifiers and keys, \
+                    separated by plus (+)\n\
+                    For example: alt+r Alt+F4 CTRL+alt+f3\n";
+        assert_eq!(syntax_from_help(help), Some(KeySyntax::Names));
+    }
+
+    #[test]
+    fn detects_the_ydotool_1_dialect() {
+        let help = "Usage: key [OPTION]... [KEYCODES]...\n\
+                    Syntax: <keycode>:<pressed>\n";
+        assert_eq!(syntax_from_help(help), Some(KeySyntax::Keycodes));
+
+        let no_daemon = "failed to connect socket `/run/user/1000/.ydotool_socket': \
+                         No such file or directory\nPlease check if ydotoold is running.\n";
+        assert_eq!(syntax_from_help(no_daemon), Some(KeySyntax::Keycodes));
+    }
 }

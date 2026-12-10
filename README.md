@@ -11,6 +11,7 @@ Turn speech into text on your own machine. Powered by the open GigaAM v4 model �
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-b7410e?logo=rust&logoColor=white)](https://www.rust-lang.org)
 [![Debian](https://img.shields.io/badge/Debian-13-A80030?logo=debian&logoColor=white)](https://www.debian.org)
 [![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04%20%7C%2026.04-E95420?logo=ubuntu&logoColor=white)](https://ubuntu.com)
+[![Fedora](https://img.shields.io/badge/Fedora-45-51A2DA?logo=fedora&logoColor=white)](https://fedoraproject.org)
 [![GigaAM](https://img.shields.io/badge/GigaAM-v4-f0a500)](https://huggingface.co/istupakov/gigaam-v4-onnx)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -28,7 +29,7 @@ Turn speech into text on your own machine. Powered by the open GigaAM v4 model �
 - **Light and dark** — follow the system colour scheme or force light or dark; the settings window switches immediately.
 - **WAV and stdin** — transcribe a file, pipe audio in, print timings, or get JSON for scripting.
 - **English and Russian interface** — the tray, notifications, settings, and CLI follow your system language and fall back to English.
-- **Made for Debian and Ubuntu** — one package for Debian 13, Ubuntu 24.04 LTS, and Ubuntu 26.04 LTS.
+- **Made for Debian, Ubuntu, and Fedora** — packages for Debian 13, Ubuntu 24.04 LTS, Ubuntu 26.04 LTS, and Fedora 45.
 
 ## Screenshots
 
@@ -40,27 +41,37 @@ Turn speech into text on your own machine. Powered by the open GigaAM v4 model �
 ## Requirements
 
 - Linux on x86-64.
-- Debian 13 (trixie), Ubuntu 24.04 LTS, or Ubuntu 26.04 LTS. These distributions provide glibc 2.39 or newer for the prebuilt ONNX Runtime, and GTK 4.10 / libadwaita 1.4 or newer for the settings window.
+- Debian 13 (trixie), Ubuntu 24.04 LTS, Ubuntu 26.04 LTS, or Fedora 45. These distributions provide glibc 2.39 or newer for the prebuilt ONNX Runtime, and GTK 4.10 / libadwaita 1.4 or newer for the settings window.
 - PipeWire or PulseAudio and a working microphone. Package installation pulls in `pulseaudio-utils` for `parec` and `wl-clipboard` for setting the clipboard from a background Wayland process.
 - About 250 MB of disk space for the model and roughly 1.5 GB of RAM while recognizing.
 - `ydotool` for automatic insertion. It is installed automatically with the package, and Dictate starts its background service when needed. Debian 13 distributes `ydotool` through `trixie-backports`; enable that suite before installing Dictate. Without `ydotool` the text still goes to the clipboard and a notification asks you to press the paste shortcut yourself.
 
 ## Install
 
-Download the `.deb` from [Releases](https://github.com/Nebugodanesser/Dictate/releases) and install it:
+Download the package for your distribution from [Releases](https://github.com/Nebugodanesser/Dictate/releases).
+
+### Debian and Ubuntu
 
 ```bash
-sudo apt install ./dictate_1.0.3-1_amd64.deb
+sudo apt install ./dictate_1.0.4-1_amd64.deb
 ```
-
-The package installs the `dictate` binary, the desktop entry, the icon, the English and Russian translations, and an autostart entry so the tray is available right after login. It also installs the runtime tools: `pulseaudio-utils` for recording, `wl-clipboard` for clipboard access on Wayland, and `ydotool` for automatic insertion. The model is **not** bundled — it is downloaded on first use, so the package stays small.
 
 Debian 13 ships `ydotool` only in `trixie-backports`. If the install reports that `ydotool` cannot be found, enable backports and retry:
 
 ```bash
 sudo apt install -t trixie-backports ydotool
-sudo apt install ./dictate_1.0.3-1_amd64.deb
+sudo apt install ./dictate_1.0.4-1_amd64.deb
 ```
+
+### Fedora
+
+```bash
+sudo dnf install ./dictate-1.0.4-1.x86_64.rpm
+```
+
+The RPM is built for Fedora 45 on x86-64. `dnf` installs the runtime tools from the Fedora repositories.
+
+Both packages install the `dictate` binary, the desktop entry, the icon, the English and Russian translations, and an autostart entry so the tray is available right after login. They also pull in the runtime tools: `pulseaudio-utils` for recording, `wl-clipboard` for clipboard access on Wayland, and `ydotool` for automatic insertion. The model is **not** bundled — it is downloaded on first use, so the package stays small.
 
 Only one Dictate process runs at a time. Launching Dictate again, or running `dictate --settings`, talks to the existing tray process and opens its settings window.
 
@@ -156,7 +167,7 @@ GNOME Wayland does not allow one application to synthesize key presses in anothe
 
 On Wayland the clipboard itself is set with `wl-copy`, because a GTK application without keyboard focus is not allowed to change the selection. `wl-clipboard` is therefore a package dependency. The same mechanism restores the previous clipboard text after a successful paste.
 
-`ydotool` works below the display server through `/dev/uinput`, so the application sees a real keyboard. The package installs a udev rule that grants the active local user access to `/dev/uinput`; the post-install script reloads the rules. Ubuntu 24.04 ships ydotool 0.1.x, which talks to `/dev/uinput` directly. The 1.x releases — on Ubuntu 26.04 and in Debian 13 backports — talk to the `ydotoold` daemon through a user service called `ydotool.service`:
+`ydotool` works below the display server through `/dev/uinput`, so the application sees a real keyboard. The package installs a udev rule that grants the active local user access to `/dev/uinput`; the post-install script reloads the rules. Ubuntu 24.04 ships ydotool 0.1.x, which talks to `/dev/uinput` directly. The 1.x releases — on Fedora 45, Ubuntu 26.04, and in Debian 13 backports — talk to the `ydotoold` daemon through a user service called `ydotool.service`:
 
 ```bash
 systemctl --user enable --now ydotool
@@ -232,8 +243,21 @@ Distribution translations live in `/usr/share/dictate/locales`. To tweak a strin
 
 ## Build from source
 
+On Debian and Ubuntu:
+
 ```bash
 sudo apt install build-essential pkg-config git curl libgtk-4-dev libadwaita-1-dev
+```
+
+On Fedora 45:
+
+```bash
+sudo dnf install gcc gcc-c++ make pkgconf-pkg-config git curl gtk4-devel libadwaita-devel openssl-devel
+```
+
+Then install Rust and build:
+
+```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 git clone https://github.com/Nebugodanesser/Dictate.git
@@ -247,10 +271,14 @@ Run the test suite with `cargo test`. The first build downloads the ONNX Runtime
 For live dictation from the build tree, install the runtime tools as well:
 
 ```bash
+# Debian and Ubuntu
 sudo apt install pulseaudio-utils wl-clipboard ydotool
+
+# Fedora 45
+sudo dnf install pulseaudio-utils wl-clipboard ydotool
 ```
 
-Running `target/release/dictate` straight from the build tree starts the tray process and opens the settings window, but GNOME shows a generic icon in the dock and the tray because the desktop entry and the icon are not installed. Install the `.deb` (or run `sudo make install`) to get the yellow Dictate icon, the application-menu entry, the autostart entry, and the `/dev/uinput` rule.
+Running `target/release/dictate` straight from the build tree starts the tray process and opens the settings window, but GNOME shows a generic icon in the dock and the tray because the desktop entry and the icon are not installed. Install the `.deb` or `.rpm` (or run `sudo make install`) to get the yellow Dictate icon, the application-menu entry, the autostart entry, and the `/dev/uinput` rule.
 
 ### Build the Debian package
 
@@ -259,7 +287,16 @@ cargo install cargo-deb
 make deb
 ```
 
-The package is written to `target/debian/dictate_1.0.3-1_amd64.deb`. It is built on Ubuntu 24.04 and runs on Debian 13, Ubuntu 24.04, and Ubuntu 26.04 because the binary only requires glibc 2.39 or newer, GTK 4.10, and libadwaita 1.4. The model remains a first-run download.
+The package is written to `target/debian/dictate_1.0.4-1_amd64.deb`. It is built on Ubuntu 24.04 and runs on Debian 13, Ubuntu 24.04, and Ubuntu 26.04 because the binary only requires glibc 2.39 or newer, GTK 4.10, and libadwaita 1.4. The model remains a first-run download.
+
+### Build the Fedora package
+
+```bash
+cargo install cargo-generate-rpm
+make rpm
+```
+
+The package is written to `target/generate-rpm/dictate-1.0.4-1.x86_64.rpm`. Build it on Fedora 45 (or a compatible release) because the binary links the build host's glibc. The RPM installs the same files as the Debian package and declares `pulseaudio-utils`, `wl-clipboard`, and `ydotool` as runtime dependencies.
 
 For an offline installation, copy `~/.dictate/models/gigaam-v4/` from a machine that already has the model, or install the same two files into `/usr/share/dictate/models/gigaam-v4/`; Dictate searches that system directory too.
 
